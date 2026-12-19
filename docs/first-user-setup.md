@@ -9,7 +9,7 @@ A public clone lets you inspect and adapt the source, run deterministic tests wi
 - Windows 10 or 11 with PowerShell.
 - Git and Node.js 20.12 or newer (`node --version`).
 - A clone of the public `startupsandcode/agent-village` GitHub repository. No invitation, GitHub login, GitHub CLI, or GitHub token is required to clone it or use the local workflow.
-- Your own OpenAI or Anthropic API key for a live project. A ChatGPT subscription is not an API key. Provider API calls can incur separate charges.
+- Your own OpenAI or Anthropic API key for a live project. A ChatGPT subscription is not an API key. Provider API calls can incur separate charges. The default OpenAI model, [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna), needs an API tier with access; the Free tier is not supported.
 
 The normal project makes four provider calls: Maya clarification, Maya plan, Sam build, and Quinn review. If Quinn rejects the artifact, the interface allows one bounded Sam revision and a new Quinn review. A failed revision and failed re-review can each be retried once; the hard limit is eight calls per project. This is a call limit, **not a dollar spending limit**. Before a live run, set a hard spending limit with your provider. No live paid-provider calls were made during the acceptance work for this guide.
 

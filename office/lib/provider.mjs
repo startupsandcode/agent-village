@@ -1,3 +1,17 @@
+const PILOT_MODELS = {
+  openai: 'gpt-6-luna',
+  anthropic: 'claude-sonnet-5-5',
+};
+
+function configuredModel(name, env) {
+  const override = name === 'openai' ? env.VILLAGE_OPENAI_MODEL : env.VILLAGE_ANTHROPIC_MODEL;
+  return override || PILOT_MODELS[name];
+}
+
+export function isHostedModelConfigSupported(env) {
+  return Object.entries(PILOT_MODELS).every(([name, model]) => configuredModel(name, env) === model);
+}
+
 const TIMEOUT_MS = 45000;
 const MAX_INPUT_BYTES = 32_768;
 const reviewFormat = { type: 'json_schema', name: 'village_review', strict: true, schema: {
@@ -67,7 +81,7 @@ export function createProvider({ name = process.env.VILLAGE_PROVIDER ?? 'openai'
   const key = name === 'openai' ? env.OPENAI_API_KEY : env.ANTHROPIC_API_KEY;
   if (!key) throw new Error(`Missing ${name === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'} on the server`);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > TIMEOUT_MS) throw new Error('Invalid provider timeout');
-  const model = name === 'openai' ? (env.VILLAGE_OPENAI_MODEL ?? 'gpt-4.1-mini') : (env.VILLAGE_ANTHROPIC_MODEL ?? 'claude-sonnet-5-5');
+  const model = configuredModel(name, env);
   return {
     name, model,
     containsSecret(value) { return key.length >= 8 && String(value).includes(key); },
@@ -79,6 +93,7 @@ export function createProvider({ name = process.env.VILLAGE_PROVIDER ?? 'openai'
         const data = await post('https://api.openai.com/v1/responses', {
           authorization: `Bearer ${key}`, 'content-type': 'application/json',
         }, { model, instructions: system, input, max_output_tokens: 1800,
+          ...(model === PILOT_MODELS.openai ? { reasoning: { effort: 'none' } } : {}),
           ...(format === 'review' ? { text: { format: reviewFormat } } : {}) }, { fetchImpl, signal, timeoutMs });
         return resultWithUsage(name, data, () => {
           if (data.status !== 'completed') throw new Error(data.status === 'incomplete' ? 'Provider output truncated at token limit' : 'Provider did not complete');

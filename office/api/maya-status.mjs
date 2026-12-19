@@ -1,4 +1,5 @@
 import { createAuth } from '../lib/auth.mjs';
+import { isHostedModelConfigSupported } from '../lib/provider.mjs';
 
 export function createMayaStatusHandler({ env = process.env, auth = createAuth({ env }) } = {}) {
   return function handler(request, response) {
@@ -18,8 +19,7 @@ export function createMayaStatusHandler({ env = process.env, auth = createAuth({
     const runOperators = env.OFFICE_RUN_ALLOWED_EMAILS?.split(',').map(value => value.trim().toLowerCase()).filter(Boolean) ?? [];
     const runOperator = runOperators.includes(access.email?.toLowerCase());
     const databaseConfigured = Boolean(env.VILLAGE_DATABASE_URL);
-    const pilotModel = (!env.VILLAGE_OPENAI_MODEL || env.VILLAGE_OPENAI_MODEL === 'gpt-4.1-mini') &&
-      (!env.VILLAGE_ANTHROPIC_MODEL || env.VILLAGE_ANTHROPIC_MODEL === 'claude-sonnet-5-5');
+    const pilotModel = isHostedModelConfigSupported(env);
     const runAvailable = env.VILLAGE_HOSTED_RUNS_ENABLED === 'true' && ['openai', 'anthropic'].includes(provider) && runOperator && keyPresent && databaseConfigured && pilotModel;
     response.statusCode = 200;
     const officeName = typeof env.VILLAGE_OFFICE_NAME === 'string' && env.VILLAGE_OFFICE_NAME.trim().length <= 60 ? env.VILLAGE_OFFICE_NAME.trim() : '';

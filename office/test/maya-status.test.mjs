@@ -90,3 +90,15 @@ test('cloned hosted office rejects issue URLs from another repository', async ()
   assert.equal(JSON.parse(result.body).repository, 'acme/village');
   assert.equal(JSON.parse(result.body).tasks.status, 'error');
 });
+
+test('hosted status accepts default or explicit Luna and rejects a stale model override', () => {
+  const env = { OFFICE_RUN_ALLOWED_EMAILS: 'owner@example.com', OPENAI_API_KEY: 'fake',
+    VILLAGE_DATABASE_URL: 'fake', VILLAGE_HOSTED_RUNS_ENABLED: 'true' };
+  const handler = createMayaStatusHandler({ env, auth: { authorize: () => ({ status: 200, email: 'owner@example.com' }) } });
+  for (const [model, available] of [[undefined, true], ['', true], ['gpt-6-luna', true], ['gpt-4.1-mini', false], ['custom-model', false]]) {
+    env.VILLAGE_OPENAI_MODEL = model;
+    const result = response();
+    handler({ method: 'GET', headers: {} }, result);
+    assert.equal(JSON.parse(result.body).runAvailable, available);
+  }
+});

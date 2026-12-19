@@ -54,12 +54,41 @@ test('OpenAI and Anthropic adapters use server headers and parse results', async
   assert.equal((await openai.generate({ system: 'system', input: 'input' })).result.question, 'OpenAI question');
   assert.equal((await anthropic.generate({ system: 'system', input: 'input' })).result.question, 'Anthropic question');
   assert.equal(calls[0].options.headers.authorization, 'Bearer test-openai');
+  assert.equal(calls[0].url, 'https://api.openai.com/v1/responses');
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    model: 'gpt-6-luna', instructions: 'system', input: 'input', max_output_tokens: 1800, reasoning: { effort: 'none' },
+  });
   assert.equal(calls[1].options.headers['x-api-key'], 'test-anthropic');
   assert.ok(!calls[0].options.body.includes('test-openai'));
   assert.ok(!calls[1].options.body.includes('test-anthropic'));
   assert.deepEqual(JSON.parse(calls[1].options.body).thinking, { type: 'between_tools' });
   assert.deepEqual(JSON.parse(calls[1].options.body).output_config, { effort: 'low' });
 });
+test('Luna keeps strict review output and does not change parameters on local model overrides', async () => {
+  const requests = [];
+  const fetchImpl = async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"approved":true,"summary":"Ready","findings":[]}' }] }],
+      usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 25 }, output_tokens: 20 },
+    }) };
+  };
+  for (const model of ['', 'gpt-4.1-mini']) {
+    const provider = createProvider({ name: 'openai', env: { OPENAI_API_KEY: 'fake', VILLAGE_OPENAI_MODEL: model }, fetchImpl });
+    assert.deepEqual(await provider.generate({ system: 'Review', input: 'Synthetic site', format: 'review' }), {
+      result: { approved: true, summary: 'Ready', findings: [] },
+      usage: { input: 100, output: 20, cachedInput: 25 },
+    });
+  }
+  assert.equal(requests[0].model, 'gpt-6-luna');
+  assert.equal(requests[0].max_output_tokens, 1800);
+  assert.deepEqual(requests[0].reasoning, { effort: 'none' });
+  assert.equal(requests[0].text.format.type, 'json_schema');
+  assert.equal(requests[0].text.format.strict, true);
+  assert.equal(requests[1].model, 'gpt-4.1-mini');
+  assert.equal(requests[1].reasoning, undefined);
+});
+
 test('OpenAI parses the raw Responses HTTP output shape', async () => {
   const provider = createProvider({ name: 'openai', env: { OPENAI_API_KEY: 'fake' }, fetchImpl: async () => ({ ok: true, json: async () => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{"question":"Raw HTTP output"}' }] }] }) }) });
   assert.equal((await provider.generate({ system: 'x', input: 'y' })).result.question, 'Raw HTTP output');
@@ -100,6 +129,25 @@ test('configured API key is rejected from chat before any provider call', async 
   await assert.rejects(engine.create('Use private-key in this site', 'request-12345'), /Do not put an API key in chat/);
   assert.equal(provider.calls.length, 0);
 }));
+test('the default Luna adapter completes a synthetic goal through reviewed artifact and usage', async () => fixture(async root => {
+  const requests = [];
+  const provider = createProvider({ name: 'openai', env: { OPENAI_API_KEY: 'fake' }, fetchImpl: async (_url, options) => {
+    const fixtureResult = sequence[requests.length];
+    requests.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ status: 'completed', output_text: JSON.stringify(fixtureResult),
+      usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 25 }, output_tokens: 20 } }) };
+  } });
+  const result = await completed(new VillageEngine({ root, provider }));
+  assert.equal(result.status, 'reviewed');
+  assert.equal(result.events.find(event => event.agent === 'Quinn' && event.type === 'review').reviewedSha256, result.artifact.sha256);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(request => request.model === 'gpt-6-luna' && request.max_output_tokens === 1800));
+  assert.equal(requests[3].text.format.name, 'village_review');
+  const receipts = result.events.filter(event => event.type === 'usage' && event.state === 'measured');
+  assert.equal(receipts.length, 4);
+  assert.ok(receipts.every(event => event.model === 'gpt-6-luna' && event.estimatedCostNanoUsd === 17_750));
+}));
+
 test('full mock flow creates an inspectable artifact and exact review receipt', async () => fixture(async root => {
   const provider = mockProvider(); const engine = new VillageEngine({ root, provider });
   const result = await completed(engine);
