@@ -142,7 +142,7 @@ test('the default Luna adapter completes a synthetic goal through reviewed artif
   assert.equal(result.events.find(event => event.agent === 'Quinn' && event.type === 'review').reviewedSha256, result.artifact.sha256);
   assert.equal(requests.length, 4);
   assert.ok(requests.every(request => request.model === 'gpt-6-luna' && request.max_output_tokens === 1800));
-  assert.equal(requests[3].text.format.name, 'village_review');
+  assert.match(requests[3].input, /Grow together/);
   const receipts = result.events.filter(event => event.type === 'usage' && event.state === 'measured');
   assert.equal(receipts.length, 4);
   assert.ok(receipts.every(event => event.model === 'gpt-6-luna' && event.estimatedCostNanoUsd === 17_750));
