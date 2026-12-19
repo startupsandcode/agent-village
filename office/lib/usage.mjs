@@ -1,12 +1,13 @@
-// USD rates per million text tokens, checked against provider pricing on 2026-10-11.
+// USD rates per million text tokens, with the GPT-6 Luna rate added on 2026-12-19.
 // A cached OpenAI input token is part of input_tokens; Anthropic reports cache
 // reads and writes separately from input_tokens. Unsupported models have no estimate.
-export const PRICING_DATE = '2026-10-11';
+export const PRICING_DATE = '2026-12-19';
 export const PRICING_SOURCES = {
-  openai: 'https://developers.openai.com/api/docs/models/gpt-4.1-mini',
+  openai: 'https://developers.openai.com/api/docs/models/gpt-6-luna',
   anthropic: 'https://platform.claude.com/docs/en/about-claude/pricing',
 };
 const RATES_NANO = {
+  'openai:gpt-6-luna': { input: 100, cached: 10, output: 500 },
   'openai:gpt-4.1-mini': { input: 400, cached: 100, output: 1600 },
   'anthropic:claude-sonnet-5-5': { input: 2000, cached: 100, cacheWrite: 2500, output: 10000 },
 };

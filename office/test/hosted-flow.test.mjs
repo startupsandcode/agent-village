@@ -377,7 +377,11 @@ test('hosted runtime opens only after operator and origin checks, then closes it
   assert.equal((await call(handler, 'owner', null, { method: 'GET', url: '/api/maya-projects?id=6ba7b810-9dad-41d1-80b4-00c04fd430c8' })).status, 404);
   assert.equal(opened, 1); assert.equal(closed, 1);
   await assert.rejects(createNeonHostedRuntime({ env: { ...settings, VILLAGE_OPENAI_MODEL: 'expensive-custom-model' }, auth, PoolClass: Pool }), /outside the pilot budget/);
+  await assert.rejects(createNeonHostedRuntime({ env: { ...settings, VILLAGE_OPENAI_MODEL: 'gpt-4.1-mini' }, auth, PoolClass: Pool }), /outside the pilot budget/);
   assert.equal(opened, 1);
+  const luna = await createNeonHostedRuntime({ env: { ...settings, VILLAGE_OPENAI_MODEL: 'gpt-6-luna' }, auth, PoolClass: Pool });
+  await luna.close();
+  assert.equal(opened, 2); assert.equal(closed, 2);
 });
 
 test('hosted runtime stops before any provider call when additive usage migration is missing', async () => {

@@ -8,6 +8,9 @@ test('measured tokens and dated model prices stay separate from missing usage an
   assert.deepEqual(measuredUsage('openai', 'gpt-4.1-mini', { input: 100, output: 20, cachedInput: 25 }), {
     inputTokens: 100, outputTokens: 20, cachedInputTokens: 25, cacheCreationInputTokens: 0, estimatedCostNanoUsd: 64_500,
   });
+  assert.deepEqual(measuredUsage('openai', 'gpt-6-luna', { input: 100, output: 20, cachedInput: 25 }), {
+    inputTokens: 100, outputTokens: 20, cachedInputTokens: 25, cacheCreationInputTokens: 0, estimatedCostNanoUsd: 17_750,
+  });
   assert.equal(measuredUsage('anthropic', 'claude-sonnet-5-5', { input: 100, output: 20, cachedInput: 30, cacheCreationInput: 10 }).estimatedCostNanoUsd, 428_000);
   assert.equal(usageReceipt('openai', 'gpt-4.1-mini', null).state, 'unreported');
   assert.equal(usageReceipt('openai', 'custom-model', { input: 0, output: 0 }).estimatedCostNanoUsd, null);
