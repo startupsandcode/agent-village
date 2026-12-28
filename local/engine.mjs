@@ -1,4 +1,4 @@
-import { adaptive } from '../office/lib/axiom-adaptive.mjs';
+import { adaptive, buildSite, revisedSite } from '../office/lib/axiom-adaptive.mjs';
 import { guardReview } from '../office/lib/axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { isArchived, requireActiveProject, archiveBlocked } from '../office/lib/project-lifecycle.mjs';
@@ -211,7 +211,7 @@ export class VillageEngine {
           reviewSummary, findings, currentHtml: previous.html.toString('utf8'), currentCss: previous.css.toString('utf8') }), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      const artifact = renderArtifact(result);
+      const artifact = renderArtifact(revisedSite(result, previous, { goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile, findings, reviewSummary }));
       if (controller.signal.aborted) return;
       const current = await this.verifyArtifact(project);
       if (controller.signal.aborted) return;
@@ -287,7 +287,7 @@ export class VillageEngine {
     try {
       const { result, usage } = await this.runProvider(project, 'Sam', `build:${project.buildRequestId}`, { system: SAM, input: JSON.stringify({ goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile }), signal: controller.signal });
       if (controller.signal.aborted) return;
-      const artifact = renderArtifact(result);
+      const artifact = renderArtifact(buildSite(result));
       const dir = join(this.root, project.id);
       await writeFile(join(dir, 'index.html'), artifact.html, { flag: 'wx', mode: 0o600 });
       if (controller.signal.aborted) return;

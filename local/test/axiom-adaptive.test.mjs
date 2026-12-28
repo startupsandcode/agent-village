@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptive } from '../../office/lib/axiom-adaptive.mjs';
+import { adaptive, buildSite, revisedSite } from '../../office/lib/axiom-adaptive.mjs';
 import { renderArtifact, artifactDigest } from '../../office/lib/static-site.mjs';
 import { QUINN, REVISION } from '../../office/lib/project-roles.mjs';
 
@@ -10,12 +10,15 @@ function request(theme='forest',goal='Build a studio site'){
   const {html,css,sha256}=renderArtifact({...site,theme});
   return {system:QUINN,input:JSON.stringify({goal,html,css,sha256,domainProfile:empty}),format:'review'};
 }
-test('known CSS gets a concise dictionary entry while HTML, format and actual role stay bound',()=>{
+test('compact reviews reconstruct the exact files and retain format and role',()=>{
   for(const theme of ['forest','ocean','sunrise','slate']){
     const original=request(theme);
     const sent=adaptive(original),data=JSON.parse(sent.input);
-    assert.equal(data.html,JSON.parse(original.input).html);
-    assert.equal(data.standardStyle.theme,theme);
+    const restored=renderArtifact(buildSite({site:data.site}));
+    assert.equal(restored.html,JSON.parse(original.input).html);
+    assert.equal(restored.css,JSON.parse(original.input).css);
+    assert.equal(data.html,undefined);
+    assert.equal(data.site[0],theme);
     assert.equal(data.css,undefined);
     assert.equal(data.domainProfile,undefined);
     assert.equal(sent.format,'review');
@@ -54,7 +57,7 @@ test('local workflow defaults to Adaptive and holds a contradictory approval', a
   const root=await mkdtemp(join(tmpdir(),'adaptive-local-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const results=[{question:'Where?'},{summary:'Local',audience:'Neighbors',acceptance:['Visit','Try'],decision:'Create site'},
-    {...site,theme:'ocean'},{approved:true,summary:'Approved',findings:['Visit info is missing']}];
+    {site:['ocean','Studio',['h','Try & see','Open','Read'],['t','Visit','Weekdays']]},{approved:true,summary:'Approved',findings:['Visit info is missing']}];
   const calls=[];
   const engine=new VillageEngine({root,provider:{async generate(req){
     calls.push(JSON.parse(req.input));
@@ -67,7 +70,70 @@ test('local workflow defaults to Adaptive and holds a contradictory approval', a
   const result=await engine.get(id);
   assert.equal(result.status,'changes_requested');
   assert.equal(calls.length,4);
-  assert.equal(calls.at(-1).standardStyle.theme,'ocean');
+  assert.equal(calls.at(-1).site[0],'ocean');
   assert.equal(result.events.at(-1).axiom.quinn,false);
   assert.equal(result.events.at(-1).axiom.checks,true);
+});
+
+test('noncanonical HTML keeps full bytes even when the CSS matches a known theme',()=>{
+  const original=request();
+  const data=JSON.parse(original.input);
+  data.html=data.html.replace('<main>','<main class="changed">');
+  data.sha256=artifactDigest(data.html,data.css);
+  const sent=JSON.parse(adaptive({...original,input:JSON.stringify(data)}).input);
+  assert.equal(sent.html,data.html);
+  assert.equal(sent.css,data.css);
+  assert.equal(sent.site,undefined);
+});
+
+test('interaction requires markup and language and color constraints retain both files',()=>{
+  for (const goal of ['Hero button goes to Contact', 'A clickable CTA', 'Set lang to fr', 'Black and white','Green palette']){
+    const original=request('forest',goal);
+    const sent=JSON.parse(adaptive(original).input);
+    assert.equal(sent.html,JSON.parse(original.input).html);
+    if (/button|clickable/i.test(goal)) {
+      assert.equal(sent.standardStyle.theme,'forest');
+      assert.deepEqual(sent.standardStyle.palette,JSON.parse(original.input).css.match(/#[a-f0-9]{6}/g));
+    } else assert.equal(sent.css,JSON.parse(original.input).css);
+  }
+  assert.match(adaptive(request()).system,/only scrolls to the next section/);
+  assert.match(adaptive(request()).system,/text-only CTA/);
+});
+
+test('builder rejects conflicting compact and legacy site fields',()=>{
+  assert.throws(()=>buildSite({title:'other',site:['ocean','Studio',['h','Try','Open','Read'],['t','Visit','Weekdays']]}),/Ambiguous/);
+});
+
+test('hero names its real destination without changing the model response',()=>{
+  const input={site:['slate','Title',['h','Welcome','Story'],['t','Demo access','Details']]};
+  assert.equal(buildSite(input).sections[0].actionText,'Demo access');
+  assert.equal(input.site[2].length,3);
+  input.site[3][1]='a'.repeat(61);
+  assert.equal(buildSite(input).sections[0].actionText,'Read the next section');
+  input.site.pop();
+  assert.throws(()=>buildSite(input));
+});
+
+test('a bounded action correction reuses only an exact recognized artifact',()=>{
+  const artifact=renderArtifact({...site,theme:'ocean'});
+  const findings={findings:['Rename the hero button']};
+  const result={actionText:'Visit'};
+  const revised=revisedSite(result,artifact,findings);
+  assert.equal(revised.sections[0].actionText,'Visit');
+  assert.deepEqual(revised.sections[1],site.sections[1]);
+  assert.throws(()=>revisedSite(result,{...artifact,css:artifact.css+' '},findings));
+  assert.throws(()=>revisedSite(result,artifact,{findings:[]}));
+  assert.throws(()=>revisedSite({...result,title:'Override'},artifact,findings));
+  assert.throws(()=>revisedSite({actionText:'a'.repeat(61)},artifact,findings));
+});
+
+test('label patch cannot replace a design or unrelated heading correction',()=>{
+  const artifact=renderArtifact({...site,theme:'ocean'});
+  for(const finding of ['Increase hero button label contrast to meet WCAG','Rename the FAQ section to Questions']){
+    const brief={findings:[finding]};
+    const args={system:REVISION,input:JSON.stringify({...brief,currentHtml:artifact.html,currentCss:artifact.css})};
+    const sent=JSON.parse(adaptive(args).input);
+    assert.equal(sent.currentHtml,artifact.html);
+    assert.throws(()=>revisedSite({actionText:'Read'},artifact,brief));
+  }
 });

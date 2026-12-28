@@ -516,7 +516,7 @@ test('hosted Adaptive holds a price despite a clean Quinn approval and keeps ope
   const reviewed = await coordinator.review('owner', id, 'review-guard');
   assert.equal(reviewed.status, 'changes_requested');
   assert.equal(inputs.length, 4);
-  assert.ok(inputs.at(-1).standardStyle);
+  assert.equal(inputs.at(-1).site[0], site.theme);
   assert.equal(inputs.at(-1).css, undefined);
   assert.equal(reviewed.events.at(-1).axiom.quinn, true);
   assert.equal(reviewed.events.at(-1).axiom.checks, false);

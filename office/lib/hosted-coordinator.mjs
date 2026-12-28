@@ -1,4 +1,4 @@
-import { adaptive } from './axiom-adaptive.mjs';
+import { adaptive, buildSite, revisedSite } from './axiom-adaptive.mjs';
 import { guardReview } from './axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { isArchived, requireActiveProject, archiveBlocked } from './project-lifecycle.mjs';
@@ -219,7 +219,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       return generate(cookie, id, step.record.version, SAM, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile }, (next, reply) => {
-        const artifact = renderArtifact(reply.result);
+        const artifact = renderArtifact(buildSite(reply.result));
         next.files = { html: artifact.html, css: artifact.css };
         next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks };
         next.status = 'awaiting_review';
@@ -242,7 +242,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
         domainProfile: current.domainProfile, reviewSummary: latestReview?.message ?? '', findings: latestReview?.findings ?? [],
         currentHtml: current.files.html, currentCss: current.files.css }, (next, reply) => {
         if (!next.files || artifactDigest(next.files.html, next.files.css) !== next.artifact?.sha256) throw new Error('Artifact receipt invalid');
-        const artifact = renderArtifact(reply.result);
+        const artifact = renderArtifact(revisedSite(reply.result, next.files, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile, findings: latestReview?.findings, reviewSummary: latestReview?.message }));
         next.files = { html: artifact.html, css: artifact.css };
         next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks };
         next.revisionCount = 1;
