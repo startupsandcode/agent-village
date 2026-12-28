@@ -42,7 +42,7 @@ export function createHostedProjectStore({ query }) {
         ORDER BY CASE
           WHEN snapshot->>'status' IN ('question_error', 'blocked', 'interrupted') THEN 0
           WHEN snapshot->>'status' IN ('needs_answer', 'ready', 'awaiting_review') THEN 1
-          WHEN snapshot->>'status' IN ('clarifying', 'planning', 'building', 'reviewing') THEN 2
+          WHEN snapshot->>'status' IN ('clarifying', 'planning', 'building', 'revising', 'reviewing') THEN 2
           ELSE 3 END, updated_at DESC, id DESC
         LIMIT $2 OFFSET $3`, [owner(ownerSub), DASHBOARD_PAGE_SIZE + 1, offset, archived]);
       const hasMore = rows.rows.length > DASHBOARD_PAGE_SIZE;
@@ -58,7 +58,7 @@ export function createHostedProjectStore({ query }) {
         snapshot->>'status' AS status, snapshot->>'stageStartedAt' AS stage_started_at
         FROM village_projects WHERE owner_sub = $1
         AND snapshot->>'archivedAt' IS NULL
-        AND snapshot->>'status' IN ('clarifying', 'planning', 'building', 'reviewing')
+        AND snapshot->>'status' IN ('clarifying', 'planning', 'building', 'revising', 'reviewing')
         AND snapshot->>'stageStartedAt' >= $2
         ORDER BY snapshot->>'status', snapshot->>'stageStartedAt' DESC`, [owner(ownerSub), since]);
       return result.rows.map(row => ({ id: row.id, goal: row.goal, status: row.status, stageStartedAt: row.stage_started_at }));

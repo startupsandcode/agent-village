@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHostedProjectAccess } from '../lib/hosted-project-access.mjs';
+import { createHostedBudget } from '../lib/hosted-budget.mjs';
 import { createHostedCoordinator } from '../lib/hosted-coordinator.mjs';
 import { createHostedMayaHandler } from '../api/maya-projects.mjs';
 import { createNeonHostedRuntime } from '../lib/neon-runtime.mjs';
@@ -160,6 +161,32 @@ test('one failed Quinn response keeps the artifact inspectable and permits one b
   assert.equal(duplicate.status, 200);
   assert.equal(duplicate.value.status, 'reviewed');
   assert.equal(formats.length, 5);
+});
+
+test('hosted budget counts a revision once, enforces the call cap and rejects unknown kinds', async () => {
+  const claims = new Set();
+  let calls = 0;
+  const transaction = work => work(async (sql, params) => {
+    if (sql.startsWith('SELECT 1 FROM village_budget_claims')) return { rows: claims.has(params[2]) ? [{}] : [] };
+    if (sql.startsWith('UPDATE village_monthly_budget')) {
+      const [, , projects, increment, micros, , maxCalls] = params;
+      assert.deepEqual([projects, increment, micros, maxCalls], [0, 1, 1000, 1]);
+      if (calls + increment > maxCalls) return { rows: [] };
+      calls += increment;
+      return { rows: [{}] };
+    }
+    if (sql.startsWith('INSERT INTO village_budget_claims')) claims.add(params[2]);
+    return { rows: [] };
+  });
+  const budget = createHostedBudget({ transaction, auth });
+  const claim = { id: 'project-revision-attempt-1', kind: 'revise', month: '2026-12',
+    maxProjects: 1, maxCalls: 1, maxReservedMicros: 5000, reservedMicros: 1000 };
+  assert.equal(await budget.reserve('owner', claim), true);
+  assert.equal(await budget.reserve('owner', claim), true);
+  assert.equal(await budget.reserve('owner', { ...claim, id: 'project-revision-attempt-2' }), false);
+  await assert.rejects(budget.reserve('owner', { ...claim, kind: 'unknown' }), /Invalid budget claim/);
+  assert.equal(calls, 1);
+  assert.deepEqual([...claims], ['revise:project-revision-attempt-1']);
 });
 
 test('a rejected Quinn review permits one budgeted Sam revision and re-review of its new receipt', async () => {
@@ -521,4 +548,17 @@ test('hosted Adaptive holds a price despite a clean Quinn approval and keeps ope
   assert.equal(reviewed.events.at(-1).axiom.quinn, true);
   assert.equal(reviewed.events.at(-1).axiom.checks, false);
   assert.match(reviewed.events.at(-1).findings[0], /operator/);
+});
+
+test('in-flight revisions can be cancelled and stale revisions become interrupted', async () => {
+  const { store, budget } = memory();
+  const access = createHostedProjectAccess({ auth, store });
+  const coordinator = createHostedCoordinator({ access, budget, provider: {}, now: () => 100_000 });
+  for (const [id, started] of [['running-revision', 99_000], ['stale-revision', 0]]) {
+    await access.create('owner', { id, requestId: id, snapshot: {
+      id, status: 'revising', stageStartedAt: new Date(started).toISOString(), events: [],
+    } });
+  }
+  assert.equal((await coordinator.cancel('owner', 'running-revision')).status, 'cancelled');
+  assert.equal((await coordinator.read('owner', 'stale-revision')).status, 'interrupted');
 });

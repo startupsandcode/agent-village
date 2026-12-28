@@ -86,7 +86,7 @@ function renderHostedActivity(activity) {
     identity.append(names, node('span', 'desk-light'));
     const status = available ? (recent ? 'Hosted stage started recently' : 'No recent hosted stage') : 'Hosted activity unavailable';
     const description = recent
-      ? `${report.stage === 'building' ? 'Building' : report.stage === 'reviewing' ? 'Reviewing' : report.stage === 'planning' ? 'Planning' : 'Clarifying'}: ${report.goal || 'Untitled project'}`
+      ? `${report.stage === 'building' ? 'Building' : report.stage === 'revising' ? 'Revising' : report.stage === 'reviewing' ? 'Reviewing' : report.stage === 'planning' ? 'Planning' : 'Clarifying'}: ${report.goal || 'Untitled project'}`
       : available ? 'No hosted project stage started for this desk in the last 90 seconds.' : 'Project activity could not be read. Try Refresh.';
     card.append(illustration, identity, node('span', 'agent-state', status), node('p', 'agent-task', description));
     if (recent) {

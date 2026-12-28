@@ -366,7 +366,7 @@ function render(value, expectedEpoch = epoch) {
     publishVersion = value.version;
     loadPublishStatus(value.id, expectedEpoch);
   }
-  if (value.artifact) {
+  if (value.artifact && !['revising', 'cancelled', 'interrupted'].includes(value.status)) {
     const label = document.createElement('p');
     label.textContent = `${value.status === 'reviewed' ? 'Reviewed' : 'Awaiting or requiring review'} website · SHA-256 ${value.artifact.sha256}`;
     const link = document.createElement('a');
@@ -570,7 +570,7 @@ another?.addEventListener('click', () => {
 // A function may keep working after a tab reload. Read its durable stage until
 // the stored result arrives; a duplicate clarify action must not start a call.
 setInterval(async () => {
-  if (busy || restoringPoll || !project || !['clarifying', 'planning', 'building', 'reviewing'].includes(project.status)) return;
+  if (busy || restoringPoll || !project || !['clarifying', 'planning', 'building', 'revising', 'reviewing'].includes(project.status)) return;
   restoringPoll = true;
   const thisEpoch = epoch;
   const id = project.id;

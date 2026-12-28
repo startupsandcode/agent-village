@@ -31,7 +31,7 @@ test('Maya preserves owner qualifiers and Quinn distinguishes external from blan
   for(const brief of [goal,'No links','No external links and use blue','Welcome guests']){
     const original=request('forest',brief);
     const data=JSON.parse(original.input);
-    data.plan={acceptance:['No links']};
+    data.plan={acceptance:[brief==='Welcome guests' ? 'Welcome guests' : 'No links']};
     data.answer='Meet on Saturday';
     const sent=adaptive({...original,input:JSON.stringify(data)});
     const evidence=JSON.parse(sent.input);
@@ -39,6 +39,7 @@ test('Maya preserves owner qualifiers and Quinn distinguishes external from blan
     assert.equal(evidence.answer,data.answer);
     assert.deepEqual(evidence.plan,data.plan);
     if (brief.includes('links')) assert.equal(evidence.html,data.html);
+    else assert.ok(Array.isArray(evidence.site));
     assert.match(sent.system,/goal and answer outrank conflicting plan or profile/);
     assert.match(sent.system,/href="#section-1" is internal.*"no external links".*"no links"/);
   }

@@ -1,7 +1,7 @@
 import { adaptive, buildSite, revisedSite } from './axiom-adaptive.mjs';
 import { guardReview } from './axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
-import { isArchived, requireActiveProject, archiveBlocked } from './project-lifecycle.mjs';
+import { isArchived, requireActiveProject, archiveBlocked, runningProjectStatuses } from './project-lifecycle.mjs';
 import { artifactDigest, renderArtifact, verifyStaticSite } from './static-site.mjs';
 import { MAYA, PLAN, SAM, REVISION, QUINN, validPlan, validReview, validText } from './project-roles.mjs';
 
@@ -56,7 +56,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       event(changed, 'System', 'error', 'Stored artifact receipt failed verification.');
       return visible(await access.update(cookie, { id, expectedVersion: record.version, snapshot: changed }) || requireProject(await access.read(cookie, id)));
     }
-    if (['clarifying', 'planning', 'building', 'reviewing'].includes(project.status) && now() - Date.parse(project.stageStartedAt) > STALE_MS) {
+    if (runningProjectStatuses.has(project.status) && now() - Date.parse(project.stageStartedAt) > STALE_MS) {
       const stale = structuredClone(project); stale.status = 'interrupted';
       event(stale, 'System', 'error', 'A hosted request stopped before it recorded a result. Inspect before starting another project.');
       return visible(await access.update(cookie, { id, expectedVersion: record.version, snapshot: stale }) || requireProject(await access.read(cookie, id)));
@@ -118,7 +118,8 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
     requireActiveProject(project);
     if (project[`${kind}RequestId`] === requestId) return { duplicate: true, record };
     if (project.status !== from || !eligible(project)) throw new Error('Action not expected');
-    await reserve(cookie, budgetId, kind);
+    // Reserve against the exact version used for the stage transition.
+    await reserve(cookie, typeof budgetId === 'function' ? budgetId(record) : budgetId, kind);
     const next = structuredClone(project);
     next.status = to; next.stageStartedAt = new Date(now()).toISOString(); next[`${kind}RequestId`] = requestId;
     prepare(next, project);
@@ -189,7 +190,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
           if (prior.clarifyRequestId) ids.add(prior.clarifyRequestId);
           next.clarifyRunId = randomUUID(); next.clarifyRequestIds = [...ids, requestId];
         },
-        `${id}-${record.version}`, canRetryQuestion);
+        current => `${id}-${current.version}`, canRetryQuestion);
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       return generate(cookie, id, step.record.version, MAYA, { goal: current.goal, domainProfile: current.domainProfile }, (updated, reply) => {
@@ -228,12 +229,10 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
     },
     async revise(cookie, id, requestId) {
       requireRequestId(requestId);
-      const before = requireProject(await access.read(cookie, id));
-      const attempts = before.snapshot.revisionAttemptCount ?? 0;
       const step = await advance(cookie, id, requestId, 'changes_requested', 'revising', 'Sam',
         'Correcting the rejected site against Quinn’s findings', 'revise',
         next => { next.revisionAttemptCount = (next.revisionAttemptCount ?? 0) + 1; },
-        `${id}-revision-attempt-${attempts + 1}`, canRevise);
+        current => `${id}-revision-attempt-${(current.snapshot.revisionAttemptCount ?? 0) + 1}`, canRevise);
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       const latestReview = [...current.events].reverse().find(entry => entry.agent === 'Quinn' && entry.type === 'blocked');
@@ -276,7 +275,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
         const record = requireProject(await access.read(cookie, id));
         requireActiveProject(record.snapshot);
         if (record.snapshot.status === 'cancelled') return visible(record);
-        if (!['clarifying', 'planning', 'building', 'reviewing'].includes(record.snapshot.status)) throw new Error('Cancellation not expected');
+        if (!runningProjectStatuses.has(record.snapshot.status)) throw new Error('Cancellation not expected');
         const next = structuredClone(record.snapshot); next.status = 'cancelled';
         event(next, 'User', 'cancelled', 'Cancelled this stage. An in-flight provider request may still incur usage.');
         const saved = await access.update(cookie, { id, expectedVersion: record.version, snapshot: next });
