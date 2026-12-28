@@ -499,3 +499,26 @@ test('hosted retryQuestion action keeps a failed project and deduplicates the pr
   assert.equal((await call(handler, 'owner', { action: 'retryQuestion', id: failed.value.id, requestId: 'retry-question-123' })).value.version, retried.value.version);
   assert.equal(calls, 2);
 });
+
+test('hosted Adaptive holds a price despite a clean Quinn approval and keeps operator evidence server-side', async () => {
+  const { store, budget } = memory();
+  const priced = structuredClone(site);
+  priced.sections[0].body = 'Annual fee $55';
+  const replies = [{ question: 'Which fee?' },
+    { summary: 'Club site', audience: 'Neighbors', acceptance: ['Explain club', 'Explain fee'], decision: 'Build static site' },
+    priced, { approved: true, summary: 'Matches the plan', findings: [] }];
+  const inputs = [];
+  const provider = { async generate({ input }) { inputs.push(JSON.parse(input)); return { result: replies.shift() }; } };
+  const coordinator = createHostedCoordinator({ access: createHostedProjectAccess({ auth, store }), budget, provider });
+  const { id } = await coordinator.create('owner', 'Garden website', 'create-guard');
+  await coordinator.answer('owner', id, 'Annual fee $55', 'answer-guard');
+  await coordinator.build('owner', id, 'build-guard');
+  const reviewed = await coordinator.review('owner', id, 'review-guard');
+  assert.equal(reviewed.status, 'changes_requested');
+  assert.equal(inputs.length, 4);
+  assert.ok(inputs.at(-1).standardStyle);
+  assert.equal(inputs.at(-1).css, undefined);
+  assert.equal(reviewed.events.at(-1).axiom.quinn, true);
+  assert.equal(reviewed.events.at(-1).axiom.checks, false);
+  assert.match(reviewed.events.at(-1).findings[0], /operator/);
+});

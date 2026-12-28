@@ -23,7 +23,7 @@ const auth = { authorize: cookie => cookie === 'owner' ? { status: 200, sub: 'ow
 function fixture({ status = 'reviewed' } = {}) {
   let version = 0;
   let snapshot = { id, status, artifact: { sha256: site.sha256 }, files: { html: site.html, css: site.css },
-    events: [{ agent: 'Quinn', type: 'review', reviewedSha256: site.sha256, message: 'Reviewed exact files' }] };
+    events: [{ agent: 'Quinn', type: 'review', findings: [], reviewedSha256: site.sha256, message: 'Reviewed exact files' }] };
   const access = {
     async read(cookie, projectId) { return cookie === 'owner' && projectId === id ? { id, version, snapshot: structuredClone(snapshot) } : null; },
     async update(cookie, { id: projectId, expectedVersion, snapshot: next }) {
@@ -271,7 +271,7 @@ test('reconciled Preview retry rechecks the sole baseline immediately before POS
     if (url.includes('/v7/deployments')) return { ok: true, json: async () => ({ deployments: inventory, pagination: { count: inventory.length } }) };
     return { ok: true, json: async () => ({ id: 'dpl_preview123', url: 'smoke-preview.vercel.app', target: null, readyState: 'READY' }) };
   };
-  const inputs = { engine: { get: async () => ({ status: 'reviewed', artifact: { sha256: site.sha256 } }),
+  const inputs = { engine: { get: async () => fixture().read(),
     artifact: async (_id, file) => file === 'index.html' ? site.html : site.css }, id, team: 'small-team', project: 'smoke-site',
     token: 'mock-vercel-token', fetchImpl, expectedSoleBaselineId: 'dpl_baseline123' };
   inventory = [...inventory, { uid: 'dpl_duplicate123', projectId: 'prj_abcdef', target: null, state: 'READY' }];
@@ -418,4 +418,19 @@ test('a late result from an older attempt cannot overwrite a newer durable claim
   await assert.rejects(oldRun, /receipt changed/);
   assert.equal(read().publishing.vercel.attemptId, 'new-attempt');
   assert.equal(read().events.some(event => event.type === 'publish'), false);
+});
+
+test('AXIOM checks the latest decision immediately before external write', async () => {
+  const {access,change,read}=fixture();
+  let writes=0;
+  const publisher=createHostedPublisher({access,env,githubPublisher:async options=>{
+    change(project=>{project.events[0].findings=['Late contradiction'];return project;});
+    await options.onBeforeRefUpdate();
+    writes++;
+  }});
+  const fingerprint=(await publisher.status('owner',id)).targets.github.fingerprint;
+  await assert.rejects(publisher.publish('owner',id,'github',site.sha256,fingerprint),/setup can be corrected and retried/);
+  assert.equal(writes,0);
+  assert.equal(read().publishing?.github,undefined);
+  assert.equal((await publisher.status('owner',id)).reviewed,false);
 });

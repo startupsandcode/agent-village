@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { deployReviewedPreview, UnsafeVercelDeploymentError } from '../publish-vercel.mjs';
 import { artifactDigest } from '../artifact.mjs';
 
-const engine = { async get() { return { status: 'reviewed', artifact: { sha256: artifactDigest('<h1>Reviewed</h1>', 'h1{color:teal}') } }; },
-  async artifact(_id, file) { return file === 'index.html' ? '<h1>Reviewed</h1>' : 'h1{color:teal}'; } };
+const html = '<!doctype html><html lang="en"><title>Reviewed</title><link rel="stylesheet" href="styles.css"><h1>Reviewed</h1></html>';
+const css = 'body { color: #123456; background: #ffffff; font-family: system-ui; padding: 3rem; line-height: 1.5; }';
+const engine = { async get(id) { return { id, status: 'reviewed', artifact: { sha256: artifactDigest(html, css) },
+  events: [{ agent: 'Quinn', type: 'review', message: 'Approved', findings: [], reviewedSha256: artifactDigest(html, css) }] }; },
+  async artifact(_id, file) { return file === 'index.html' ? html : css; } };
 const inputs = { engine, id: '00000000-0000-4000-8000-000000000001', team: 'small-team', project: 'small-site', token: 'fake-test-token' };
 function fakeFetch(calls) { return async (url, options) => {
   calls.push({ url, options });
@@ -32,7 +35,7 @@ test('Preview upload is explicit, scoped to an existing static project, and cont
   assert.equal(sent.autoAssignCustomDomains, false);
   assert.deepEqual(sent.projectSettings, { framework: null, buildCommand: '' });
   assert.deepEqual(sent.files.map(file => file.file), ['index.html', 'styles.css']);
-  assert.equal(Buffer.from(sent.files[0].data, 'base64').toString(), '<h1>Reviewed</h1>');
+  assert.equal(Buffer.from(sent.files[0].data, 'base64').toString(), html);
   assert.ok(!JSON.stringify(sent).includes(inputs.token));
 });
 
@@ -80,7 +83,7 @@ test('unexpected Production target preserves a bounded deployment identity for i
   assert.ok(error instanceof UnsafeVercelDeploymentError);
   assert.deepEqual(error.receipt, { team: 'small-team', project: 'small-site', projectId: 'prj_abcdef1234',
     deploymentId: 'dpl_production123', url: 'https://small-site-prod.vercel.app', target: 'production',
-    state: 'READY', artifactSha256: artifactDigest('<h1>Reviewed</h1>', 'h1{color:teal}') });
+    state: 'READY', artifactSha256: artifactDigest(html, css) });
   assert.ok(!JSON.stringify(error.receipt).includes('must-not-leak'));
   assert.equal(calls.filter(call => call.options.method === 'POST').length, 1);
 });

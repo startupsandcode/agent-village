@@ -1,3 +1,4 @@
+import { assertRelease } from './axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { requireActiveProject } from './project-lifecycle.mjs';
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -39,6 +40,7 @@ export async function exportProject(engine, id) {
   const dir = await engine.checkedWorkspace(id);
   const [html, css] = await Promise.all(['index.html', 'styles.css'].map(name => engine.artifact(id, name)));
   if (digest(html, css) !== project.artifact.sha256) throw new Error('Reviewed files changed');
+  assertRelease(project, {html, css});
   const destination = join(dir, 'site');
   try {
     const existing = await lstat(destination);

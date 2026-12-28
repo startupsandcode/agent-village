@@ -1,3 +1,5 @@
+import { adaptive } from './axiom-adaptive.mjs';
+import { guardReview } from './axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { isArchived, requireActiveProject, archiveBlocked } from './project-lifecycle.mjs';
 import { artifactDigest, renderArtifact, verifyStaticSite } from './static-site.mjs';
@@ -93,8 +95,8 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
           month: new Date(now()).toISOString().slice(0, 7) });
         began = true;
       }
-      reply = await provider.generate({ system, input: JSON.stringify(input), signal: controller.signal,
-        ...(agent === 'Quinn' ? { format: 'review' } : {}) });
+      reply = await provider.generate(adaptive({ system, input: JSON.stringify(input), signal: controller.signal,
+        ...(agent === 'Quinn' ? { format: 'review' } : {}) }));
     } catch (error) { failure = error; }
     try {
       if (began) await usage.complete(cookie, callId, provider.name, provider.model, reply?.usage ?? failure?.usage);
@@ -219,7 +221,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       return generate(cookie, id, step.record.version, SAM, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile }, (next, reply) => {
         const artifact = renderArtifact(reply.result);
         next.files = { html: artifact.html, css: artifact.css };
-        next.artifact = { sha256: artifact.sha256, checks: artifact.checks };
+        next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks };
         next.status = 'awaiting_review';
         event(next, 'Sam', 'result', `Created index.html and styles.css; SHA-256 ${artifact.sha256}`, reply.usage);
       }, 'Sam', `${id}:build:${requestId}`);
@@ -242,7 +244,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
         if (!next.files || artifactDigest(next.files.html, next.files.css) !== next.artifact?.sha256) throw new Error('Artifact receipt invalid');
         const artifact = renderArtifact(reply.result);
         next.files = { html: artifact.html, css: artifact.css };
-        next.artifact = { sha256: artifact.sha256, checks: artifact.checks };
+        next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks };
         next.revisionCount = 1;
         next.status = 'awaiting_review';
         event(next, 'Sam', 'result', `Created a revised static site; SHA-256 ${artifact.sha256}`, reply.usage);
@@ -259,13 +261,14 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       if (!current.files || artifactDigest(current.files.html, current.files.css) !== current.artifact?.sha256) throw new Error('Artifact receipt invalid');
-      return generate(cookie, id, step.record.version, QUINN, { goal: current.goal, plan: current.plan, domainProfile: current.domainProfile, ...current.files, sha256: current.artifact.sha256 }, (next, reply) => {
+      return generate(cookie, id, step.record.version, QUINN, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile, ...current.files, sha256: current.artifact.sha256 }, (next, reply) => {
         if (!validReview(reply.result)) throw new Error('Quinn returned an invalid review');
         if (artifactDigest(next.files.html, next.files.css) !== next.artifact.sha256) throw new Error('Artifact receipt invalid');
-        next.status = reply.result.approved ? 'reviewed' : 'changes_requested';
-        event(next, 'Quinn', reply.result.approved ? 'review' : 'blocked', reply.result.summary, reply.usage);
-        next.events.at(-1).reviewedSha256 = next.artifact.sha256;
-        next.events.at(-1).findings = reply.result.findings;
+        const verdict = guardReview(next, next.files, reply.result);
+        next.status = verdict.approved ? 'reviewed' : 'changes_requested';
+        event(next, 'Quinn', verdict.approved ? 'review' : 'blocked', verdict.summary, reply.usage);
+        Object.assign(next.events.at(-1), { reviewedSha256: next.artifact.sha256,
+          findings: verdict.findings, axiom: verdict.axiom });
       }, 'Quinn', `${id}:review:${requestId}`);
     },
     async cancel(cookie, id) {

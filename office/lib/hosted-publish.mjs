@@ -1,3 +1,4 @@
+import { assertRelease } from './axiom-guard.mjs';
 import { artifactDigest, verifyStaticSite } from './static-site.mjs';
 import { requireActiveProject, isArchived } from './project-lifecycle.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -92,7 +93,7 @@ export function createHostedPublisher({ access, env, githubPublisher = publishRe
       const next = structuredClone(current.snapshot);
       next.publishing.vercel = { ...previous, status: 'reconciled', receipt };
       next.events.push({ at: new Date().toISOString(), agent: 'System', type: 'publish_reconciled',
-        message: `Operator-supplied Vercel deployment ${deletedDeploymentId} is absent; protected inert baseline ${baselineDeploymentId} is the sole deployment. A new explicit Preview submission is permitted.`,
+        message: `Operator-supplied Vercel deployment ${deletedDeploymentId} is absent; protected inert baseline ${baselineDeploymentId} is the sole deployment. A new Preview request requires current release checks.`,
         receiptId: deletedDeploymentId, artifactSha256: expectedSha });
       const saved = await access.update(cookie, { id, expectedVersion: current.version, snapshot: next });
       if (!saved) throw new Error('Publish claim changed; inspect status');
@@ -107,14 +108,19 @@ export function createHostedPublisher({ access, env, githubPublisher = publishRe
         try { receipts.vercel.receipt = await deploymentInspector({ receipt: receipts.vercel.receipt, token: env.VILLAGE_PUBLISH_VERCEL_TOKEN }); }
         catch { receipts.vercel.receipt = { ...receipts.vercel.receipt, lastObservedState: receipts.vercel.receipt.state, state: 'STATUS_UNAVAILABLE' }; }
       }
-      return { projectId: id, artifactSha256: project.artifact?.sha256 ?? null, reviewed: !isArchived(project) && project.status === 'reviewed', targets, receipts };
+      let eligible = !isArchived(project) && project.status === 'reviewed';
+      if (eligible) {
+        try { assertRelease(project, project.files); }
+        catch { eligible = false; }
+      }
+      return { projectId: id, artifactSha256: project.artifact?.sha256 ?? null, reviewed: eligible, targets, receipts };
     },
     async publish(cookie, id, service, expectedSha, displayedFingerprint) {
       if (!['github', 'vercel'].includes(service)) throw new Error('Invalid publish action');
       const configured = target(env, service);
       if (!sha.test(displayedFingerprint ?? '') || displayedFingerprint !== configured.fingerprint) throw new Error('Publish target changed; refresh status');
       if (!configured.available) throw new Error(`${service === 'github' ? 'GitHub' : 'Vercel'} publishing is not configured`);
-      let claim, captured, expectedSoleBaselineId = null, priorReconciled = null;
+      let claim, captured, releaseRecord, expectedSoleBaselineId = null, priorReconciled = null;
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = await read(cookie, id);
         const project = reviewed(current, expectedSha);
@@ -126,6 +132,8 @@ export function createHostedPublisher({ access, env, githubPublisher = publishRe
           if (!/^dpl_[A-Za-z0-9_-]{4,80}$/.test(expectedSoleBaselineId ?? '')) throw new Error('Reconciliation baseline missing');
           priorReconciled = existing;
         }
+        assertRelease(project, project.files);
+        releaseRecord = project;
         captured = { html: project.files.html, css: project.files.css, sha256: expectedSha };
         const next = structuredClone(project);
         next.publishing ??= {};
@@ -147,6 +155,8 @@ export function createHostedPublisher({ access, env, githubPublisher = publishRe
           const current = await read(cookie, id);
           const previous = current.snapshot.publishing?.[service];
           if (!sameAttempt(previous, claim) || previous.submitAuthorizedAt) throw new Error('Publish claim changed; inspect status');
+          const active = reviewed(current, expectedSha);
+          assertRelease(active, active.files);
           const next = structuredClone(current.snapshot);
           next.publishing[service] = { ...previous, submitAuthorizedAt: new Date(now()).toISOString() };
           if (await access.update(cookie, { id, expectedVersion: current.version, snapshot: next })) {
@@ -160,7 +170,7 @@ export function createHostedPublisher({ access, env, githubPublisher = publishRe
         receipt = service === 'github'
           ? await githubPublisher({ snapshot: captured, owner: configured.owner, repo: configured.repo, branch: configured.branch, token: env.VILLAGE_PUBLISH_GITHUB_TOKEN,
             onBeforeRefUpdate: authorizeExternalAttempt })
-          : await vercelPublisher({ engine: { get: async () => ({ status: 'reviewed', artifact: { sha256: expectedSha } }), artifact: async (_id, file) => file === 'index.html' ? captured.html : captured.css },
+          : await vercelPublisher({ engine: { get: async () => releaseRecord, artifact: async (_id, file) => file === 'index.html' ? captured.html : captured.css },
             id, team: configured.team, project: configured.project, token: env.VILLAGE_PUBLISH_VERCEL_TOKEN,
             expectedSoleBaselineId,
             onBeforeSubmit: authorizeExternalAttempt });
