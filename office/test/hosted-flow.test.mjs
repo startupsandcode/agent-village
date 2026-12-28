@@ -221,6 +221,9 @@ test('a rejected Quinn review permits one budgeted Sam revision and re-review of
   assert.equal(inputs.length, 5);
   const approved = await call(handler, 'owner', { action: 'review', id, requestId: 'review-revised-123' });
   assert.equal(approved.value.status, 'reviewed');
+  assert.equal(JSON.parse(inputs[3].input).priorFindings, undefined);
+  assert.deepEqual(JSON.parse(inputs[5].input).priorFindings, ['No signup instructions']);
+  assert.match(inputs[5].system, /owner-specified fallback/);
   assert.equal(approved.value.events.at(-1).reviewedSha256, approved.value.artifact.sha256);
   assert.equal(budget.calls, 7); // project, four initial providers, revision, and re-review
   assert.equal(inputs.length, 6);

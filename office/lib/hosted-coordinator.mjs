@@ -1,4 +1,4 @@
-import { adaptive, buildSite, revisedSite } from './axiom-adaptive.mjs';
+import { adaptive, buildSite, priorFindings, revisedSite } from './axiom-adaptive.mjs';
 import { guardReview } from './axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { isArchived, requireActiveProject, archiveBlocked, runningProjectStatuses } from './project-lifecycle.mjs';
@@ -243,7 +243,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
         if (!next.files || artifactDigest(next.files.html, next.files.css) !== next.artifact?.sha256) throw new Error('Artifact receipt invalid');
         const artifact = renderArtifact(revisedSite(reply.result, next.files, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile, findings: latestReview?.findings, reviewSummary: latestReview?.message }));
         next.files = { html: artifact.html, css: artifact.css };
-        next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks };
+        next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks, previousSha256: next.artifact.sha256 };
         next.revisionCount = 1;
         next.status = 'awaiting_review';
         event(next, 'Sam', 'result', `Created a revised static site; SHA-256 ${artifact.sha256}`, reply.usage);
@@ -260,7 +260,8 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       if (!current.files || artifactDigest(current.files.html, current.files.css) !== current.artifact?.sha256) throw new Error('Artifact receipt invalid');
-      return generate(cookie, id, step.record.version, QUINN, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile, ...current.files, sha256: current.artifact.sha256 }, (next, reply) => {
+      return generate(cookie, id, step.record.version, QUINN, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile,
+        priorFindings: priorFindings(current), ...current.files, sha256: current.artifact.sha256 }, (next, reply) => {
         if (!validReview(reply.result)) throw new Error('Quinn returned an invalid review');
         if (artifactDigest(next.files.html, next.files.css) !== next.artifact.sha256) throw new Error('Artifact receipt invalid');
         const verdict = guardReview(next, next.files, reply.result);

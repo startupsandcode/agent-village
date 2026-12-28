@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptive, buildSite, revisedSite } from '../../office/lib/axiom-adaptive.mjs';
+import { adaptive, buildSite, priorFindings, revisedSite } from '../../office/lib/axiom-adaptive.mjs';
 import { renderArtifact, artifactDigest } from '../../office/lib/static-site.mjs';
 import { PLAN, QUINN, REVISION, SAM } from '../../office/lib/project-roles.mjs';
 
@@ -42,6 +42,18 @@ test('Maya preserves owner qualifiers and Quinn distinguishes external from blan
     else assert.ok(Array.isArray(evidence.site));
     assert.match(sent.system,/goal and answer outrank conflicting plan or profile/);
     assert.match(sent.system,/href="#section-1" is internal.*"no external links".*"no links"/);
+  }
+});
+
+test('re-review uses only the previous rejected receipt for this project and revision',()=>{
+  const sha256='a'.repeat(64);
+  const axiom={project:'p',revision:1,sha256,approved:false};
+  const rejected={agent:'Quinn',type:'blocked',reviewedSha256:sha256,axiom,findings:['Price unconfirmed']};
+  const project={id:'p',revisionCount:1,artifact:{previousSha256:sha256},events:[rejected]};
+  assert.deepEqual(priorFindings(project),rejected.findings);
+  for(const mismatch of [{project:'q'},{revision:2},{sha256:'b'.repeat(64)},{approved:true}]){
+    const latest={...rejected,axiom:{...axiom,...mismatch}};
+    assert.equal(priorFindings({...project,events:[rejected,latest]}),undefined);
   }
 });
 

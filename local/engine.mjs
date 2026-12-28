@@ -1,4 +1,4 @@
-import { adaptive, buildSite, revisedSite } from '../office/lib/axiom-adaptive.mjs';
+import { adaptive, buildSite, priorFindings, revisedSite } from '../office/lib/axiom-adaptive.mjs';
 import { guardReview } from '../office/lib/axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { isArchived, requireActiveProject, archiveBlocked } from '../office/lib/project-lifecycle.mjs';
@@ -227,7 +227,7 @@ export class VillageEngine {
       const css = await readFile(join(dir, 'styles.css'), 'utf8');
       if (artifactDigest(html, css) !== artifact.sha256) throw new Error('Revised artifact changed before review');
       const checks = verifyStaticSite(html, css);
-      project.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, revisionId, url: `/artifact/${project.id}/revisions/${revisionId}/index.html`, checks };
+      project.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, previousSha256: oldSha, revisionId, url: `/artifact/${project.id}/revisions/${revisionId}/index.html`, checks };
       project.revisionCount = 1;
       project.status = 'awaiting_review';
       this.event(project, 'Sam', 'result', `Created a revised index.html and styles.css; SHA-256 ${artifact.sha256}`, { usage, checks });
@@ -266,7 +266,7 @@ export class VillageEngine {
     try {
       const result = await this.runProvider(project, 'Quinn', `review:${requestId}`, {
         system: QUINN, input: JSON.stringify({ goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile,
-          html: files.html.toString('utf8'), css: files.css.toString('utf8'), sha256: sha }), signal: controller.signal,
+          priorFindings: priorFindings(project), html: files.html.toString('utf8'), css: files.css.toString('utf8'), sha256: sha }), signal: controller.signal,
       });
       if (controller.signal.aborted || project.status !== 'reviewing') return;
       const current = await this.verifyArtifact(project);
