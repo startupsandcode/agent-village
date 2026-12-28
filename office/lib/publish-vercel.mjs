@@ -1,3 +1,4 @@
+import { assertRelease } from './axiom-guard.mjs';
 import { artifactDigest } from './static-site.mjs';
 
 const API = 'https://api.vercel.com';
@@ -44,6 +45,7 @@ export async function deployReviewedPreview({ engine, id, team, project, token, 
   const [html, css] = await Promise.all(['index.html', 'styles.css'].map(name => engine.artifact(id, name)));
   if (artifactDigest(html, css) !== record.artifact.sha256) throw new Error('Reviewed files changed before Preview upload');
   if (Buffer.byteLength(html) > 32_768 || Buffer.byteLength(css) > 32_768) throw new Error('Reviewed files exceed preview upload limit');
+  assertRelease(record, {html, css});
   const query = `?slug=${encodeURIComponent(team)}`;
   const selected = await request(fetchImpl, `/v9/projects/${encodeURIComponent(project)}${query}`, token);
   if (!selected || selected.name !== project || !/^prj_[A-Za-z0-9_-]{4,80}$/.test(selected.id ?? '') || selected.link != null ||

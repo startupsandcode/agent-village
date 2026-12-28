@@ -17,7 +17,8 @@ async function fixture(fn) {
   const root = await mkdtemp(join(tmpdir(), 'village-github-'));
   const artifactSha = artifactDigest(html, css);
   const engine = {
-    get: async () => ({ status: 'reviewed', artifact: { sha256: artifactSha } }),
+    get: async () => ({ id, status: 'reviewed', artifact: { sha256: artifactSha },
+      events: [{ agent: 'Quinn', type: 'review', message: 'Approved', findings: [], reviewedSha256: artifactSha }] }),
     checkedWorkspace: async () => root,
     artifact: async (_id, name) => name === 'index.html' ? html : css,
   };
@@ -144,10 +145,11 @@ test('a file edited after export validation cannot be published with the reviewe
   for (const name of ['index.html', 'README.md']) {
     await fixture(async ({ engine, root, artifactSha }) => {
       let reads = 0;
+      const reviewedRecord = engine.get;
       engine.get = async () => {
         reads++;
         if (reads === 2) await writeFile(join(root, 'site', name), 'unreviewed replacement');
-        return { status: 'reviewed', artifact: { sha256: artifactSha } };
+        return reviewedRecord();
       };
       const mock = githubMock();
       await assert.rejects(publishReviewedSite(args(engine, mock.fetchImpl)), /Prepared project changed/);

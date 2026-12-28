@@ -1,3 +1,5 @@
+import { adaptive, buildSite, priorFindings, revisedSite } from '../office/lib/axiom-adaptive.mjs';
+import { guardReview } from '../office/lib/axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
 import { isArchived, requireActiveProject, archiveBlocked } from '../office/lib/project-lifecycle.mjs';
 import { readPreviewPublish } from './publish-state.mjs';
@@ -12,16 +14,17 @@ import { usageReceipt } from '../office/lib/usage.mjs';
 function publicProject(project) {
   const { goal, answer, plan, status, events, id, createdAt, artifact, domainProfile } = project;
   return { id, goal, answer, plan, status, events, createdAt, artifact, domainProfile,
-    version: project.version ?? 0, archivedAt: project.archivedAt ?? null, archiveAvailable: !isArchived(project) && !archiveBlocked(project),
+    revisionCount: project.revisionCount ?? 0, version: project.version ?? 0, archivedAt: project.archivedAt ?? null, archiveAvailable: !isArchived(project) && !archiveBlocked(project),
     revisionAttemptCount: project.revisionAttemptCount ?? 0, reviewAttemptCount: project.reviewAttemptCount ?? 0,
     revisionAvailable: !isArchived(project) && status === 'changes_requested' && !!artifact && (project.revisionCount ?? 0) < 1 && (project.revisionAttemptCount ?? 0) < 2,
     reviewAvailable: !isArchived(project) && status === 'awaiting_review' && (project.reviewAttemptCount ?? 0) < 2 };
 }
 
 export class VillageEngine {
-  constructor({ root = new URL('./.workspaces/', import.meta.url), provider, now = () => new Date().toISOString() }) {
+  constructor({ root = new URL('./.workspaces/', import.meta.url), provider, prepareHandoff = adaptive, now = () => new Date().toISOString() }) {
     this.root = resolve(root instanceof URL ? fileURLToPath(root) : root);
     this.provider = provider;
+    this.prepareHandoff = prepareHandoff;
     this.now = now;
     this.projects = new Map();
     this.running = new Map();
@@ -63,7 +66,7 @@ export class VillageEngine {
     project.events.push(record);
     await this.save(project);
     let reply, failure;
-    try { reply = await this.provider.generate(args); }
+    try { reply = await this.provider.generate(this.prepareHandoff(args)); }
     catch (error) { failure = error; }
     Object.assign(record, usageReceipt(providerName, modelName, reply?.usage ?? failure?.usage));
     record.message = record.state === 'measured' ? 'Provider reported token usage; API cost is an estimate' : 'Provider did not report tokens; charges may still apply';
@@ -208,7 +211,7 @@ export class VillageEngine {
           reviewSummary, findings, currentHtml: previous.html.toString('utf8'), currentCss: previous.css.toString('utf8') }), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      const artifact = renderArtifact(result);
+      const artifact = renderArtifact(revisedSite(result, previous, { goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile, findings, reviewSummary }));
       if (controller.signal.aborted) return;
       const current = await this.verifyArtifact(project);
       if (controller.signal.aborted) return;
@@ -224,7 +227,7 @@ export class VillageEngine {
       const css = await readFile(join(dir, 'styles.css'), 'utf8');
       if (artifactDigest(html, css) !== artifact.sha256) throw new Error('Revised artifact changed before review');
       const checks = verifyStaticSite(html, css);
-      project.artifact = { sha256: artifact.sha256, revisionId, url: `/artifact/${project.id}/revisions/${revisionId}/index.html`, checks };
+      project.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, previousSha256: oldSha, revisionId, url: `/artifact/${project.id}/revisions/${revisionId}/index.html`, checks };
       project.revisionCount = 1;
       project.status = 'awaiting_review';
       this.event(project, 'Sam', 'result', `Created a revised index.html and styles.css; SHA-256 ${artifact.sha256}`, { usage, checks });
@@ -262,16 +265,17 @@ export class VillageEngine {
   async runManualReview(project, controller, files, sha, requestId) {
     try {
       const result = await this.runProvider(project, 'Quinn', `review:${requestId}`, {
-        system: QUINN, input: JSON.stringify({ goal: project.goal, plan: project.plan, domainProfile: project.domainProfile,
-          html: files.html.toString('utf8'), css: files.css.toString('utf8'), sha256: sha }), signal: controller.signal,
+        system: QUINN, input: JSON.stringify({ goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile,
+          priorFindings: priorFindings(project), html: files.html.toString('utf8'), css: files.css.toString('utf8'), sha256: sha }), signal: controller.signal,
       });
       if (controller.signal.aborted || project.status !== 'reviewing') return;
       const current = await this.verifyArtifact(project);
       if (!current || project.artifact?.sha256 !== sha || artifactDigest(current.html, current.css) !== sha) throw new Error('Artifact changed during review');
       if (!validReview(result.result)) throw new Error('Quinn returned an invalid review');
-      project.status = result.result.approved ? 'reviewed' : 'changes_requested';
-      this.event(project, 'Quinn', result.result.approved ? 'review' : 'blocked', result.result.summary,
-        { findings: result.result.findings, reviewedSha256: sha, usage: result.usage });
+      const verdict = guardReview(project, current, result.result);
+      project.status = verdict.approved ? 'reviewed' : 'changes_requested';
+      this.event(project, 'Quinn', verdict.approved ? 'review' : 'blocked', verdict.summary,
+        { findings: verdict.findings, axiom: verdict.axiom, reviewedSha256: sha, usage: result.usage });
     } catch (error) {
       if (!controller.signal.aborted && project.status === 'reviewing') {
         project.status = 'awaiting_review';
@@ -283,7 +287,7 @@ export class VillageEngine {
     try {
       const { result, usage } = await this.runProvider(project, 'Sam', `build:${project.buildRequestId}`, { system: SAM, input: JSON.stringify({ goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile }), signal: controller.signal });
       if (controller.signal.aborted) return;
-      const artifact = renderArtifact(result);
+      const artifact = renderArtifact(buildSite(result));
       const dir = join(this.root, project.id);
       await writeFile(join(dir, 'index.html'), artifact.html, { flag: 'wx', mode: 0o600 });
       if (controller.signal.aborted) return;
@@ -295,22 +299,22 @@ export class VillageEngine {
       const actualSha = artifactDigest(html, css);
       if (actualSha !== artifact.sha256) throw new Error('Artifact changed before review');
       const checks = verifyStaticSite(html, css);
-      project.artifact = { sha256: artifact.sha256, url: `/artifact/${project.id}/index.html`, checks };
+      project.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, url: `/artifact/${project.id}/index.html`, checks };
       this.event(project, 'Sam', 'result', `Created index.html and styles.css; SHA-256 ${artifact.sha256}`, { usage, checks });
       project.status = 'reviewing';
       this.event(project, 'Quinn', 'start', `Reviewing the generated files at SHA-256 ${artifact.sha256}`);
       await this.save(project);
       if (controller.signal.aborted) return;
-      const review = await this.runProvider(project, 'Quinn', `review:${project.buildRequestId}`, { system: QUINN, input: JSON.stringify({ goal: project.goal, plan: project.plan, domainProfile: project.domainProfile, html, css, sha256: actualSha }), signal: controller.signal });
+      const review = await this.runProvider(project, 'Quinn', `review:${project.buildRequestId}`, { system: QUINN, input: JSON.stringify({ goal: project.goal, answer: project.answer, plan: project.plan, domainProfile: project.domainProfile, html, css, sha256: actualSha }), signal: controller.signal });
       if (controller.signal.aborted) return;
       const currentHtml = await readFile(join(dir, 'index.html'), 'utf8');
       const currentCss = await readFile(join(dir, 'styles.css'), 'utf8');
       if (controller.signal.aborted) return;
       if (artifactDigest(currentHtml, currentCss) !== actualSha) throw new Error('Artifact changed during review');
-      const verdict = review.result;
-      if (!validReview(verdict)) throw new Error('Quinn returned an invalid review');
+      if (!validReview(review.result)) throw new Error('Quinn returned an invalid review');
+      const verdict = guardReview(project, { html: currentHtml, css: currentCss }, review.result);
       project.status = verdict.approved ? 'reviewed' : 'changes_requested';
-      this.event(project, 'Quinn', verdict.approved ? 'review' : 'blocked', verdict.summary, { findings: verdict.findings, reviewedSha256: artifact.sha256, usage: review.usage });
+      this.event(project, 'Quinn', verdict.approved ? 'review' : 'blocked', verdict.summary, { findings: verdict.findings, axiom: verdict.axiom, reviewedSha256: artifact.sha256, usage: review.usage });
     } catch (error) {
       if (!controller.signal.aborted) { project.status = 'blocked'; this.event(project, project.artifact ? 'Quinn' : 'Sam', 'error', error.message); }
     } finally {

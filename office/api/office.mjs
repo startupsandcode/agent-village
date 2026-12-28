@@ -6,7 +6,7 @@ import { createHostedProjectAccess } from '../lib/hosted-project-access.mjs';
 
 const unavailableReports = Object.fromEntries(ROSTER.map(({ name }) => [name, { error: true }]));
 const STALE_MS = 90_000;
-const stageAgent = { clarifying: 'Maya', planning: 'Maya', building: 'Sam', reviewing: 'Quinn' };
+const stageAgent = { clarifying: 'Maya', planning: 'Maya', building: 'Sam', revising: 'Sam', reviewing: 'Quinn' };
 
 function recentActivity(stages, timestamp) {
   const byAgent = new Map();

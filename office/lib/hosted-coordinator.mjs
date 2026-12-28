@@ -1,5 +1,7 @@
+import { adaptive, buildSite, priorFindings, revisedSite } from './axiom-adaptive.mjs';
+import { guardReview } from './axiom-guard.mjs';
 import { randomUUID } from 'node:crypto';
-import { isArchived, requireActiveProject, archiveBlocked } from './project-lifecycle.mjs';
+import { isArchived, requireActiveProject, archiveBlocked, runningProjectStatuses } from './project-lifecycle.mjs';
 import { artifactDigest, renderArtifact, verifyStaticSite } from './static-site.mjs';
 import { MAYA, PLAN, SAM, REVISION, QUINN, validPlan, validReview, validText } from './project-roles.mjs';
 
@@ -54,7 +56,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       event(changed, 'System', 'error', 'Stored artifact receipt failed verification.');
       return visible(await access.update(cookie, { id, expectedVersion: record.version, snapshot: changed }) || requireProject(await access.read(cookie, id)));
     }
-    if (['clarifying', 'planning', 'building', 'reviewing'].includes(project.status) && now() - Date.parse(project.stageStartedAt) > STALE_MS) {
+    if (runningProjectStatuses.has(project.status) && now() - Date.parse(project.stageStartedAt) > STALE_MS) {
       const stale = structuredClone(project); stale.status = 'interrupted';
       event(stale, 'System', 'error', 'A hosted request stopped before it recorded a result. Inspect before starting another project.');
       return visible(await access.update(cookie, { id, expectedVersion: record.version, snapshot: stale }) || requireProject(await access.read(cookie, id)));
@@ -93,8 +95,8 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
           month: new Date(now()).toISOString().slice(0, 7) });
         began = true;
       }
-      reply = await provider.generate({ system, input: JSON.stringify(input), signal: controller.signal,
-        ...(agent === 'Quinn' ? { format: 'review' } : {}) });
+      reply = await provider.generate(adaptive({ system, input: JSON.stringify(input), signal: controller.signal,
+        ...(agent === 'Quinn' ? { format: 'review' } : {}) }));
     } catch (error) { failure = error; }
     try {
       if (began) await usage.complete(cookie, callId, provider.name, provider.model, reply?.usage ?? failure?.usage);
@@ -116,7 +118,8 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
     requireActiveProject(project);
     if (project[`${kind}RequestId`] === requestId) return { duplicate: true, record };
     if (project.status !== from || !eligible(project)) throw new Error('Action not expected');
-    await reserve(cookie, budgetId, kind);
+    // Reserve against the exact version used for the stage transition.
+    await reserve(cookie, typeof budgetId === 'function' ? budgetId(record) : budgetId, kind);
     const next = structuredClone(project);
     next.status = to; next.stageStartedAt = new Date(now()).toISOString(); next[`${kind}RequestId`] = requestId;
     prepare(next, project);
@@ -187,7 +190,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
           if (prior.clarifyRequestId) ids.add(prior.clarifyRequestId);
           next.clarifyRunId = randomUUID(); next.clarifyRequestIds = [...ids, requestId];
         },
-        `${id}-${record.version}`, canRetryQuestion);
+        current => `${id}-${current.version}`, canRetryQuestion);
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       return generate(cookie, id, step.record.version, MAYA, { goal: current.goal, domainProfile: current.domainProfile }, (updated, reply) => {
@@ -217,21 +220,19 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       return generate(cookie, id, step.record.version, SAM, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile }, (next, reply) => {
-        const artifact = renderArtifact(reply.result);
+        const artifact = renderArtifact(buildSite(reply.result));
         next.files = { html: artifact.html, css: artifact.css };
-        next.artifact = { sha256: artifact.sha256, checks: artifact.checks };
+        next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks };
         next.status = 'awaiting_review';
         event(next, 'Sam', 'result', `Created index.html and styles.css; SHA-256 ${artifact.sha256}`, reply.usage);
       }, 'Sam', `${id}:build:${requestId}`);
     },
     async revise(cookie, id, requestId) {
       requireRequestId(requestId);
-      const before = requireProject(await access.read(cookie, id));
-      const attempts = before.snapshot.revisionAttemptCount ?? 0;
       const step = await advance(cookie, id, requestId, 'changes_requested', 'revising', 'Sam',
         'Correcting the rejected site against Quinn’s findings', 'revise',
         next => { next.revisionAttemptCount = (next.revisionAttemptCount ?? 0) + 1; },
-        `${id}-revision-attempt-${attempts + 1}`, canRevise);
+        current => `${id}-revision-attempt-${(current.snapshot.revisionAttemptCount ?? 0) + 1}`, canRevise);
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       const latestReview = [...current.events].reverse().find(entry => entry.agent === 'Quinn' && entry.type === 'blocked');
@@ -240,9 +241,9 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
         domainProfile: current.domainProfile, reviewSummary: latestReview?.message ?? '', findings: latestReview?.findings ?? [],
         currentHtml: current.files.html, currentCss: current.files.css }, (next, reply) => {
         if (!next.files || artifactDigest(next.files.html, next.files.css) !== next.artifact?.sha256) throw new Error('Artifact receipt invalid');
-        const artifact = renderArtifact(reply.result);
+        const artifact = renderArtifact(revisedSite(reply.result, next.files, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile, findings: latestReview?.findings, reviewSummary: latestReview?.message }));
         next.files = { html: artifact.html, css: artifact.css };
-        next.artifact = { sha256: artifact.sha256, checks: artifact.checks };
+        next.artifact = { axiomPolicy: 'v4-adaptive', sha256: artifact.sha256, checks: artifact.checks, previousSha256: next.artifact.sha256 };
         next.revisionCount = 1;
         next.status = 'awaiting_review';
         event(next, 'Sam', 'result', `Created a revised static site; SHA-256 ${artifact.sha256}`, reply.usage);
@@ -259,13 +260,15 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
       if (step.duplicate) return visible(step.record);
       const current = step.record.snapshot;
       if (!current.files || artifactDigest(current.files.html, current.files.css) !== current.artifact?.sha256) throw new Error('Artifact receipt invalid');
-      return generate(cookie, id, step.record.version, QUINN, { goal: current.goal, plan: current.plan, domainProfile: current.domainProfile, ...current.files, sha256: current.artifact.sha256 }, (next, reply) => {
+      return generate(cookie, id, step.record.version, QUINN, { goal: current.goal, answer: current.answer, plan: current.plan, domainProfile: current.domainProfile,
+        priorFindings: priorFindings(current), ...current.files, sha256: current.artifact.sha256 }, (next, reply) => {
         if (!validReview(reply.result)) throw new Error('Quinn returned an invalid review');
         if (artifactDigest(next.files.html, next.files.css) !== next.artifact.sha256) throw new Error('Artifact receipt invalid');
-        next.status = reply.result.approved ? 'reviewed' : 'changes_requested';
-        event(next, 'Quinn', reply.result.approved ? 'review' : 'blocked', reply.result.summary, reply.usage);
-        next.events.at(-1).reviewedSha256 = next.artifact.sha256;
-        next.events.at(-1).findings = reply.result.findings;
+        const verdict = guardReview(next, next.files, reply.result);
+        next.status = verdict.approved ? 'reviewed' : 'changes_requested';
+        event(next, 'Quinn', verdict.approved ? 'review' : 'blocked', verdict.summary, reply.usage);
+        Object.assign(next.events.at(-1), { reviewedSha256: next.artifact.sha256,
+          findings: verdict.findings, axiom: verdict.axiom });
       }, 'Quinn', `${id}:review:${requestId}`);
     },
     async cancel(cookie, id) {
@@ -273,7 +276,7 @@ export function createHostedCoordinator({ access, budget, provider, usage = null
         const record = requireProject(await access.read(cookie, id));
         requireActiveProject(record.snapshot);
         if (record.snapshot.status === 'cancelled') return visible(record);
-        if (!['clarifying', 'planning', 'building', 'reviewing'].includes(record.snapshot.status)) throw new Error('Cancellation not expected');
+        if (!runningProjectStatuses.has(record.snapshot.status)) throw new Error('Cancellation not expected');
         const next = structuredClone(record.snapshot); next.status = 'cancelled';
         event(next, 'User', 'cancelled', 'Cancelled this stage. An in-flight provider request may still incur usage.');
         const saved = await access.update(cookie, { id, expectedVersion: record.version, snapshot: next });
