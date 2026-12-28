@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adaptive, buildSite, revisedSite } from '../../office/lib/axiom-adaptive.mjs';
 import { renderArtifact, artifactDigest } from '../../office/lib/static-site.mjs';
-import { QUINN, REVISION, SAM } from '../../office/lib/project-roles.mjs';
+import { PLAN, QUINN, REVISION, SAM } from '../../office/lib/project-roles.mjs';
 
 test('Sam’s JSON example builds a flat site with two working FAQ disclosures',()=>{
   const {system}=adaptive({system:SAM,input:'{}'});
@@ -23,6 +23,27 @@ function request(theme='forest',goal='Build a studio site'){
   const {html,css,sha256}=renderArtifact({...site,theme});
   return {system:QUINN,input:JSON.stringify({goal,html,css,sha256,domainProfile:empty}),format:'review'};
 }
+test('Maya preserves owner qualifiers and Quinn distinguishes external from blanket link bans',()=>{
+  const goal='No external links';
+  const planRequest=adaptive({system:PLAN,input:JSON.stringify({goal})});
+  assert.match(planRequest.system,/"no external links" permits internal links/);
+  assert.equal(JSON.parse(planRequest.input).goal,goal);
+  for(const brief of [goal,'No links','No external links and use blue','Welcome guests']){
+    const original=request('forest',brief);
+    const data=JSON.parse(original.input);
+    data.plan={acceptance:['No links']};
+    data.answer='Meet on Saturday';
+    const sent=adaptive({...original,input:JSON.stringify(data)});
+    const evidence=JSON.parse(sent.input);
+    assert.equal(evidence.goal,brief);
+    assert.equal(evidence.answer,data.answer);
+    assert.deepEqual(evidence.plan,data.plan);
+    if (brief.includes('links')) assert.equal(evidence.html,data.html);
+    assert.match(sent.system,/goal and answer outrank conflicting plan or profile/);
+    assert.match(sent.system,/href="#section-1" is internal.*"no external links".*"no links"/);
+  }
+});
+
 test('compact reviews reconstruct the exact files and retain format and role',()=>{
   for(const theme of ['forest','ocean','sunrise','slate']){
     const original=request(theme);
