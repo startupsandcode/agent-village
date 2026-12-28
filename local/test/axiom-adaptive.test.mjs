@@ -2,7 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adaptive, buildSite, revisedSite } from '../../office/lib/axiom-adaptive.mjs';
 import { renderArtifact, artifactDigest } from '../../office/lib/static-site.mjs';
-import { QUINN, REVISION } from '../../office/lib/project-roles.mjs';
+import { QUINN, REVISION, SAM } from '../../office/lib/project-roles.mjs';
+
+test('Sam’s JSON example builds a flat site with two working FAQ disclosures',()=>{
+  const {system}=adaptive({system:SAM,input:'{}'});
+  const example=JSON.parse(system.match(/\{"site":.*?\}/)[0]);
+  const built=buildSite(example);
+  assert.deepEqual(built.sections.map(section=>section.type),['hero','text','faq']);
+  assert.equal(built.sections[0].actionText,built.sections[1].heading);
+  const {html}=renderArtifact(built);
+  assert.equal(html.match(/<details>/g).length,2);
+  for(const [question,answer] of example.site[4].slice(2)){
+    assert.ok(html.includes(`<summary>${question}</summary><p>${answer}</p>`));
+  }
+});
 
 const site={title:'Studio',sections:[{type:'hero',heading:'Try & see',body:'Open',actionText:'Read'},{type:'text',heading:'Visit',body:'Weekdays'}]};
 const empty={audience:'',expertise:'',rules:''};
